@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="uz">
+<html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>ICT Ustoz</title>
+<title>ICT</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap&subset=cyrillic,latin" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
@@ -18,7 +18,7 @@
     <header class="top">
       <div>
         <p class="eyebrow">ICT · CRT</p>
-        <h1>Darslar</h1>
+        <h1 data-i="lessons.title"></h1>
       </div>
       <div class="progress-ring" id="lessonProgress">0/0</div>
     </header>
@@ -29,18 +29,18 @@
   <section class="view active" id="view-market">
     <header class="top">
       <div>
-        <p class="eyebrow">Real vaqt</p>
-        <h1>Bozor</h1>
+        <p class="eyebrow" data-i="market.eyebrow"></p>
+        <h1 data-i="market.title"></h1>
       </div>
     </header>
     <div class="list" id="marketList"></div>
-    <p class="hint">EURUSD, GBPUSD va oltin MetaTrader ulangandan keyin ochiladi.</p>
+    <p class="hint" data-i="market.hint"></p>
   </section>
 
   <!-- Grafik -->
   <section class="view" id="view-chart">
     <header class="chart-top">
-      <button class="icon-btn" id="backBtn" aria-label="Orqaga">
+      <button class="icon-btn" id="backBtn" data-aria="aria.back">
         <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
       </button>
       <div class="chart-title">
@@ -57,22 +57,27 @@
     </div>
     <div id="chart"></div>
     <div class="chips" id="actionChips">
-      <button data-cmd="hl">Kechagi H/L</button>
-      <button data-cmd="sweep">Sweep bormi?</button>
-      <button data-cmd="mss">MSS bormi?</button>
-      <button data-cmd="setup">Setup bormi?</button>
-      <button data-cmd="clear" class="ghost">Tozalash</button>
+      <button data-cmd="hl" data-i="chip.hl"></button>
+      <button data-cmd="sweep" data-i="chip.sweep"></button>
+      <button data-cmd="mss" data-i="chip.mss"></button>
+      <button data-cmd="setup" data-i="chip.setup"></button>
+      <button data-cmd="clear" class="ghost" data-i="chip.clear"></button>
     </div>
     <div class="answer" id="answer">
-      <p class="answer-title">Yordamchi</p>
-      <p id="answerText">Savol bering yoki yuqoridagi tugmalardan birini bosing.</p>
+      <div class="answer-head">
+        <p class="answer-title" data-i="answer.title"></p>
+        <button type="button" class="voice-btn" id="voiceBtn" data-aria="aria.voice">
+          <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path class="wave" d="M16 9a4 4 0 010 6M19 6a8 8 0 010 12"/><path class="x" d="M17 9l5 6M22 9l-5 6"/></svg>
+        </button>
+      </div>
+      <p id="answerText"></p>
     </div>
     <form class="ask" id="askForm">
-      <button type="button" class="mic" id="micBtn" aria-label="Ovoz bilan">
+      <button type="button" class="mic" id="micBtn" data-aria="aria.mic">
         <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
       </button>
-      <input id="askInput" placeholder="Masalan: kechagi high va low'ni chiz" autocomplete="off">
-      <button type="submit" class="send" aria-label="Yuborish">
+      <input id="askInput" data-ph="ask.ph" autocomplete="off">
+      <button type="submit" class="send" data-aria="aria.send">
         <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </form>
@@ -82,52 +87,51 @@
   <section class="view" id="view-signals">
     <header class="top">
       <div>
-        <p class="eyebrow">Xabarnomalar</p>
-        <h1>Signallar</h1>
+        <p class="eyebrow" data-i="signals.eyebrow"></p>
+        <h1 data-i="signals.title"></h1>
       </div>
     </header>
-    <div class="card note">
-      <p><b>Bu savdo signali emas.</b> Xabar faqat o'zingiz yozgan qoidalar bajarilganda keladi. Savdoni ilova ochmaydi, qarorni o'zingiz qilasiz.</p>
-    </div>
-    <p class="section-label">Qachon xabar berilsin</p>
+    <div class="card note"><p data-i="signals.note"></p></div>
+    <p class="section-label" data-i="signals.when"></p>
     <div class="list" id="ruleList"></div>
-    <p class="section-label">Namuna xabar</p>
+    <p class="section-label" data-i="signals.sample"></p>
     <div class="card alert-card">
-      <div class="alert-head"><span class="badge ok">Qoida bajarildi</span><span class="muted">EURUSD · 1H</span></div>
-      <p>Kunlik high sweep + 1H MSS. Zona 1.1220–1.1225, stop 1.1240, maqsad 1.1150.</p>
+      <div class="alert-head"><span class="badge ok" data-i="sample.badge"></span><span class="muted">EURUSD · 1H</span></div>
+      <p data-i="sample.body"></p>
       <div class="rr-row"><span>RR</span><b>1:3.5</b></div>
     </div>
-    <p class="hint">Xabarlar Telegram'ga keladi. Skaner keyingi bosqichda ulanadi.</p>
+    <p class="hint" data-i="signals.hint"></p>
   </section>
 
   <!-- Dars oynasi -->
   <div class="sheet" id="lessonSheet" hidden>
     <div class="sheet-body">
-      <button class="icon-btn close" id="sheetClose" aria-label="Yopish">
+      <button class="icon-btn close" id="sheetClose" data-aria="aria.close">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
       <p class="eyebrow" id="sheetNum"></p>
       <h2 id="sheetTitle"></h2>
       <div id="sheetContent"></div>
-      <button class="primary" id="sheetDone">O'rgandim</button>
+      <button class="primary" id="sheetDone" data-i="sheet.done"></button>
     </div>
   </div>
 
   <nav class="tabbar">
     <button data-view="lessons">
       <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2zM4 5v16"/></svg>
-      <span>Darslar</span>
+      <span data-i="tab.lessons"></span>
     </button>
     <button data-view="market" class="on">
       <svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
-      <span>Bozor</span>
+      <span data-i="tab.market"></span>
     </button>
     <button data-view="signals">
       <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg>
-      <span>Signallar</span>
+      <span data-i="tab.signals"></span>
     </button>
   </nav>
 </div>
+<script src="i18n.js"></script>
 <script src="lessons.js"></script>
 <script src="app.js"></script>
 </body>

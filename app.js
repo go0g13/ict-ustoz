@@ -1,19 +1,14 @@
 const API = "https://data-api.binance.vision/api/v3";
 const WS = "wss://data-stream.binance.vision/ws/";
-const BOT_USERNAME = ""; // keyin to'ldiriladi: "Ustozdan so'rash" havolasi uchun
+const BOT_USERNAME = "traderictbot";
 
 const INSTRUMENTS = [
-  { id: "BTCUSD", sym: "BTCUSDT", name: "Bitcoin", logo: "₿", live: true },
-  { id: "EURUSD", name: "Yevro / Dollar", logo: "€", live: false },
-  { id: "GBPUSD", name: "Funt / Dollar", logo: "£", live: false },
-  { id: "XAUUSD", name: "Oltin", logo: "Au", live: false },
+  { id: "BTCUSD", sym: "BTCUSDT", logo: "₿", live: true },
+  { id: "EURUSD", logo: "€", live: false },
+  { id: "GBPUSD", logo: "£", live: false },
+  { id: "XAUUSD", logo: "Au", live: false },
 ];
-
-const RULES = [
-  { id: "sweep", title: "Kunlik sweep", sub: "Kechagi high yoki low olinib, narx ichkariga qaytsa" },
-  { id: "mss", title: "Sweep + 1H MSS", sub: "Sweep'dan keyin 1H da MSS bo'lsa" },
-  { id: "rr", title: "RR 1:3 dan yuqori", sub: "Faqat maqsadgacha RR yetarli bo'lsa" },
-];
+const RULES = ["sweep", "mss", "rr"];
 
 const tg = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData !== undefined ? window.Telegram.WebApp : null;
 if (tg) {
@@ -29,13 +24,72 @@ const store = {
 };
 const fmt = (n) => n == null ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/* ---------- Til (asosiy: ru) ---------- */
+let lang = store.get("lang", "ru");
+const t = (k, p = {}) => (I18N[lang][k] ?? k).replace(/\{(\w+)\}/g, (_, n) => p[n] ?? "");
+
+/* ---------- Ovozli javob ---------- */
+const SPEECH_LANG = { ru: "ru-RU", uz: "uz-UZ", en: "en-US" };
+// O'zbek ovozi telefonlarda deyarli yo'q: lotin imlosi yaqin turk ovoziga, keyin ruscha ovozga tushamiz.
+const VOICE_PREFS = { ru: ["ru"], en: ["en"], uz: ["uz", "tr", "ru"] };
+const RU_RESPELL = [[/sweep/gi, "свип"], [/MSS/g, "эм эс эс"], [/setup/gi, "сетап"], [/\bRR\b/g, "эр эр"], [/\bhigh\b/gi, "хай"], [/\blow\b/gi, "лоу"]];
+let voiceOn = store.get("voice", true);
+let lastSpeech = "";
+const canSpeak = "speechSynthesis" in window;
+
+function speechText(html) {
+  let s = html.replace(/<[^>]+>/g, "")
+    .replace(/(\d),(\d{3})/g, "$1$2").replace(/\.00\b/g, "")
+    .replace(/1:(\d+(?:\.\d+)?)/g, t("speech.rr"));
+  if (lang === "ru") RU_RESPELL.forEach(([re, to]) => (s = s.replace(re, to)));
+  return s;
+}
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  for (const p of VOICE_PREFS[lang]) {
+    const v = voices.find((x) => x.lang.toLowerCase().replace("_", "-").startsWith(p));
+    if (v) return v;
+  }
+  return null;
+}
+function speak(text) {
+  if (!canSpeak || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const v = pickVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = SPEECH_LANG[lang];
+  speechSynthesis.speak(u);
+}
+// iOS faqat bosish paytida ovozni ochadi: birinchi bosishda jim gap aytib "ochib" qo'yamiz.
+let unlocked = false;
+function unlockSpeech() {
+  if (!canSpeak || unlocked) return;
+  const u = new SpeechSynthesisUtterance(" ");
+  u.volume = 0;
+  speechSynthesis.speak(u);
+  unlocked = true;
+}
+function say(html, spoken = true) {
+  $("answerText").innerHTML = html;
+  lastSpeech = speechText(html);
+  if (spoken && voiceOn) speak(lastSpeech);
+}
+function renderVoiceBtn() { $("voiceBtn").classList.toggle("off", !voiceOn); }
+$("voiceBtn").addEventListener("click", () => {
+  unlockSpeech();
+  voiceOn = !voiceOn;
+  store.set("voice", voiceOn);
+  renderVoiceBtn();
+  if (voiceOn) speak(lastSpeech); else if (canSpeak) speechSynthesis.cancel();
+});
+
 /* ---------- Bo'limlar ---------- */
 function show(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   document.querySelector(".tabbar").style.display = view === "chart" ? "none" : "";
   if (tg) view === "chart" ? tg.BackButton.show() : tg.BackButton.hide();
-  if (view !== "chart") closeStream();
+  if (view !== "chart") { closeStream(); if (canSpeak) speechSynthesis.cancel(); }
 }
 document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("backBtn").addEventListener("click", () => show("market"));
@@ -46,19 +100,19 @@ function renderMarket() {
   $("marketList").innerHTML = INSTRUMENTS.map((i) => `
     <button class="card market ${i.live ? "" : "locked"}" data-id="${i.id}" ${i.live ? "" : "disabled"}>
       <span class="logo">${i.logo}</span>
-      <span class="name"><b>${i.id}</b><span>${i.name}</span></span>
+      <span class="name"><b>${i.id}</b><span>${t("inst." + i.id)}</span></span>
       ${i.live
         ? `<span class="px"><b id="px-${i.id}">—</b><span id="ch-${i.id}" class="muted">—</span></span>`
-        : `<span class="badge">MT5 ulanmagan</span>`}
+        : `<span class="badge">${t("badge.mt5")}</span>`}
     </button>`).join("");
   document.querySelectorAll(".market:not(.locked)").forEach((b) => b.addEventListener("click", () => openChart(b.dataset.id)));
 }
 async function refreshPrices() {
   for (const i of INSTRUMENTS.filter((x) => x.live)) {
     try {
-      const t = await (await fetch(`${API}/ticker/24hr?symbol=${i.sym}`)).json();
-      const ch = Number(t.priceChangePercent);
-      $("px-" + i.id).textContent = fmt(t.lastPrice);
+      const d = await (await fetch(`${API}/ticker/24hr?symbol=${i.sym}`)).json();
+      const ch = Number(d.priceChangePercent);
+      $("px-" + i.id).textContent = fmt(d.lastPrice);
       const el = $("ch-" + i.id);
       el.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%";
       el.className = ch >= 0 ? "up" : "down";
@@ -136,7 +190,6 @@ function clearDrawings() {
   drawn = [];
   if (series) series.setMarkers([]);
 }
-function say(html) { $("answerText").innerHTML = html; }
 
 /* ---------- Qoidalar (CRT + MSS) ---------- */
 async function dailyState() {
@@ -151,26 +204,24 @@ async function dailyState() {
 }
 
 function drawHL(s) {
-  line(s.prev.high, "Kechagi H", "#c6ff3d");
-  line(s.prev.low, "Kechagi L", "#c6ff3d");
+  line(s.prev.high, t("line.h"), "#c6ff3d");
+  line(s.prev.low, t("line.l"), "#c6ff3d");
 }
 
 async function cmdHL() {
   clearDrawings();
   const s = await dailyState();
   drawHL(s);
-  say(`Kechagi high <b>${fmt(s.prev.high)}</b>, low <b>${fmt(s.prev.low)}</b>. Grafikka chizildi.`);
+  say(t("hl", { h: fmt(s.prev.high), l: fmt(s.prev.low) }));
 }
 
 function describeSweep(s) {
   const parts = [];
-  if (s.high === "sweep") parts.push(`High (${fmt(s.prev.high)}) olindi, narx ichkariga qaytdi — <b>sweep</b>.`);
-  if (s.high === "break") parts.push(`High (${fmt(s.prev.high)}) yorildi, narx hozircha tashqarida — <b>buzilish</b>.`);
-  if (s.low === "sweep") parts.push(`Low (${fmt(s.prev.low)}) olindi, narx ichkariga qaytdi — <b>sweep</b>.`);
-  if (s.low === "break") parts.push(`Low (${fmt(s.prev.low)}) yorildi, narx hozircha tashqarida — <b>buzilish</b>.`);
-  if (!parts.length) return "Bugun kechagi high ham, low ham olinmagan. Sweep yo'q.";
-  if (s.high && s.low) parts.push("Ikki tomon ham olingan — signallar zid, kutgan ma'qul.");
-  return parts.join(" ") + " <span class='muted'>Kunlik sham hali yopilmagan.</span>";
+  if (s.high) parts.push(t(s.high === "sweep" ? "sw.hs" : "sw.hb", { v: fmt(s.prev.high) }));
+  if (s.low) parts.push(t(s.low === "sweep" ? "sw.ls" : "sw.lb", { v: fmt(s.prev.low) }));
+  if (!parts.length) return t("sw.none");
+  if (s.high && s.low) parts.push(t("sw.both"));
+  return parts.join(" ") + ` <span class='muted'>${t("sw.open")}</span>`;
 }
 
 async function cmdSweep() {
@@ -186,20 +237,20 @@ async function findMss(s) {
   const h = (await klines("1h", 48)).filter((c) => c.time >= s.today.time);
   const level = dir === "high" ? s.prev.high : s.prev.low;
   const start = h.findIndex((c) => (dir === "high" ? c.high > level : c.low < level));
-  if (start < 0) return { dir };
+  if (start < 0) return { dir, level };
   let peak = start;
   for (let i = start; i < h.length; i++) {
     if (dir === "high" ? h[i].high > h[peak].high : h[i].low < h[peak].low) peak = i;
   }
   const guard = dir === "high" ? h[start].low : h[start].high;
   const mss = h.slice(peak + 1).find((c) => (dir === "high" ? c.close < guard : c.close > guard));
-  return { dir, peak: h[peak], guard, mss };
+  return { dir, level, peak: h[peak], guard, mss };
 }
 
 async function drawMss(s, m) {
   if (tf !== "1h") await loadTf("1h");
   drawHL(s);
-  line(m.guard, "MSS darajasi", "#9d8cff", 0);
+  line(m.guard, t("line.mss"), "#9d8cff", 0);
   const marks = [{
     time: m.peak.time,
     position: m.dir === "high" ? "aboveBar" : "belowBar",
@@ -210,58 +261,71 @@ async function drawMss(s, m) {
   series.setMarkers(marks.sort((a, b) => a.time - b.time));
 }
 
+// MSS yopilishi sweep yo'nalishiga teskari: high sweep → pastda, low sweep → tepada.
+const closeSide = (dir) => t(dir === "high" ? "below" : "above");
+
 async function cmdMss() {
   clearDrawings();
   const s = await dailyState();
   const m = await findMss(s);
-  if (!m.dir) { drawHL(s); return say("Bugun sweep yo'q, shuning uchun MSS qidirilmaydi."); }
-  if (!m.peak) { drawHL(s); return say("Sweep 1H grafikda hali shakllanmagan."); }
+  if (!m.dir) { drawHL(s); return say(t("mss.nosweep")); }
+  if (!m.peak) { drawHL(s); return say(t("mss.nopeak")); }
   await drawMss(s, m);
-  say(m.mss
-    ? `MSS bor: 1H sham tanasi <b>${fmt(m.guard)}</b> ${m.dir === "high" ? "ostida" : "ustida"} yopildi.`
-    : `MSS hali yo'q. Sham tanasi <b>${fmt(m.guard)}</b> ${m.dir === "high" ? "ostida" : "ustida"} yopilishi kutilmoqda.`);
+  say(t(m.mss ? "mss.yes" : "mss.no", { g: fmt(m.guard), dir: closeSide(m.dir) }));
 }
 
+// Setup yo'q bo'lsa, sababini aniq aytadi: qaysi shart bajarilmagan va nimani kutamiz.
 async function cmdSetup() {
   clearDrawings();
   const s = await dailyState();
   const m = await findMss(s);
-  if (!m.dir) { drawHL(s); return say(`Hozircha setup yo'q. ${describeSweep(s)}`); }
-  if (!m.peak || !m.mss) {
-    if (m.peak) await drawMss(s, m); else drawHL(s);
-    return say("Sweep bor, lekin 1H MSS hali yo'q. <b>Kutilmoqda.</b>");
+  if (!m.dir) {
+    drawHL(s);
+    const touched = [s.high && "high", s.low && "low"].filter(Boolean);
+    const lv = { h: fmt(s.prev.high), l: fmt(s.prev.low) };
+    if (touched.length === 0) return say(t("setup.none", lv));
+    if (touched.length === 2) return say(t("setup.both", lv));
+    const side = touched[0];
+    return say(t("setup.break", {
+      side: t("side." + side), v: fmt(side === "high" ? s.prev.high : s.prev.low),
+      out: t(side === "high" ? "above" : "below"), back: t(side === "high" ? "toBelow" : "toAbove"),
+    }));
   }
+  const side = t("side." + m.dir);
+  if (!m.peak) { drawHL(s); return say(t("setup.nopeak")); }
   await drawMss(s, m);
+  if (!m.mss) return say(t("setup.nomss", { side, v: fmt(m.level), g: fmt(m.guard), dir: closeSide(m.dir) }));
   const price = s.today.close;
   const buffer = price * 0.001;
   const stop = m.dir === "high" ? m.peak.high + buffer : m.peak.low - buffer;
   const target = m.dir === "high" ? s.prev.low : s.prev.high;
-  const risk = Math.abs(stop - price), reward = Math.abs(price - target);
-  const rr = reward / risk;
-  line(stop, "Stop", "#ff5a5f", 0);
-  line(target, "Maqsad", "#2ed47a", 0);
-  say(`<b>Qoidangiz bajarildi:</b> kunlik ${m.dir} sweep + 1H MSS. Joriy narxdan stop <b>${fmt(stop)}</b>, maqsad <b>${fmt(target)}</b>, RR <b>1:${rr.toFixed(1)}</b>.`
-    + (rr < 3 ? " <span class='muted'>RR 1:3 dan past.</span>" : "")
-    + " <span class='muted'>Bu savdo signali emas, qaror sizniki.</span>");
+  const rr = Math.abs(price - target) / Math.abs(stop - price);
+  line(stop, t("line.stop"), "#ff5a5f", 0);
+  line(target, t("line.target"), "#2ed47a", 0);
+  say(t("setup.ok", { side, stop: fmt(stop), target: fmt(target), rr: rr.toFixed(1) })
+    + (rr < 3 ? ` <span class='muted'>${t("setup.lowrr")}</span>` : "")
+    + ` <span class='muted'>${t("disclaimer")}</span>`);
 }
 
 const COMMANDS = {
   hl: cmdHL, sweep: cmdSweep, mss: cmdMss, setup: cmdSetup,
-  clear: async () => { clearDrawings(); say("Grafik tozalandi."); },
+  clear: async () => { clearDrawings(); say(t("cleared")); },
 };
 function run(cmd) {
-  say("Tekshirilmoqda…");
-  COMMANDS[cmd]().catch(() => say("Ma'lumot olinmadi. Internetni tekshirib, qayta urinib ko'ring."));
+  unlockSpeech();
+  say(t("checking"), false);
+  COMMANDS[cmd]().catch(() => say(t("err")));
 }
 document.querySelectorAll("#actionChips button").forEach((b) => b.addEventListener("click", () => run(b.dataset.cmd)));
 
+// Uch tildagi kalit so'zlar (ru / uz / en).
 function understand(text) {
-  const t = text.toLowerCase();
-  if (/toza|o'chir/.test(t)) return "clear";
-  if (/kirish|setup|entry|yaxshi|signal/.test(t)) return "setup";
-  if (/mss/.test(t)) return "mss";
-  if (/sweep|svip/.test(t)) return "sweep";
-  if (/high|low|maks|minim|kecha/.test(t)) return "hl";
+  const x = text.toLowerCase();
+  if (/очист|убер|сотри|toza|o'chir|clear|erase/.test(x)) return "clear";
+  if (/сетап|вход|хорош|сигнал|setup|entry|kirish|yaxshi|signal|trade/.test(x)) return "setup";
+  if (/mss|мсс|структур/.test(x)) return "mss";
+  if (/sweep|свип|снят|вынос|ликвид|svip/.test(x)) return "sweep";
+  if (/high|low|хай|лоу|макс|мин|вчера|kecha|maks|minim|yesterday/.test(x)) return "hl";
   return null;
 }
 
@@ -272,37 +336,45 @@ $("askForm").addEventListener("submit", (e) => {
   $("askInput").value = "";
   const cmd = understand(text);
   if (cmd) return run(cmd);
-  say("Bu savolni grafikda tekshira olmayman. Uni Telegram chatida ustozga yozing."
-    + (BOT_USERNAME ? ` <a class="link" id="toBot">Chatni ochish</a>` : ""));
+  unlockSpeech();
+  say(t("unknown") + (BOT_USERNAME ? ` <a class="link" id="toBot">${t("openChat")}</a>` : ""));
   const a = $("toBot");
   if (a) a.addEventListener("click", () => tg ? tg.openTelegramLink(`https://t.me/${BOT_USERNAME}`) : open(`https://t.me/${BOT_USERNAME}`));
 });
 
-/* ---------- Ovoz ---------- */
+/* ---------- Ovozli kiritish ---------- */
+// Telegram'ning iPhone ichki brauzerida Web Speech ishlamaydi. Bunda klaviaturadagi mikrofon (diktovka) qoladi.
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+function micFallback() {
+  say(t("mic.fallback"), false);
+  $("askInput").focus();
+}
 $("micBtn").addEventListener("click", () => {
-  if (!Recognition) return say("Bu qurilmada ovoz bilan kiritish ishlamaydi. Savolni yozib yuboring.");
+  unlockSpeech();
+  if (!Recognition) return micFallback();
   const rec = new Recognition();
-  rec.lang = "uz-UZ";
+  rec.lang = SPEECH_LANG[lang];
   rec.interimResults = false;
-  $("micBtn").classList.add("rec");
-  say("Eshityapman…");
   rec.onresult = (e) => {
     $("askInput").value = e.results[0][0].transcript;
     $("askForm").requestSubmit();
   };
-  rec.onerror = () => say("Ovoz tanilmadi. Qayta urinib ko'ring yoki yozib yuboring.");
+  rec.onerror = (e) => (e.error === "no-speech" || e.error === "aborted" ? say(t("mic.nospeech"), false) : micFallback());
   rec.onend = () => $("micBtn").classList.remove("rec");
-  rec.start();
+  try {
+    rec.start();
+    $("micBtn").classList.add("rec");
+    say(t("mic.listen"), false);
+  } catch (e) { micFallback(); }
 });
 
 /* ---------- Signallar ---------- */
 function renderRules() {
   const on = store.get("rules", { sweep: true, mss: true, rr: false });
-  $("ruleList").innerHTML = RULES.map((r) => `
+  $("ruleList").innerHTML = RULES.map((id) => `
     <div class="card rule">
-      <div><b>${r.title}</b><span>${r.sub}</span></div>
-      <button class="switch ${on[r.id] ? "on" : ""}" data-id="${r.id}" aria-label="${r.title}"></button>
+      <div><b>${t(`rule.${id}.t`)}</b><span>${t(`rule.${id}.s`)}</span></div>
+      <button class="switch ${on[id] ? "on" : ""}" data-id="${id}" aria-label="${t(`rule.${id}.t`)}"></button>
     </div>`).join("");
   document.querySelectorAll(".switch").forEach((s) => s.addEventListener("click", () => {
     on[s.dataset.id] = !on[s.dataset.id];
@@ -319,16 +391,19 @@ function renderLessons() {
   $("lessonList").innerHTML = LESSONS.map((l, i) => `
     <button class="card lesson ${done.includes(i) ? "done" : ""}" data-i="${i}">
       <span class="num">${done.includes(i) ? "✓" : i + 1}</span>
-      <div><b>${l.title}</b><span>${l.sub}</span></div>
+      <div><b>${l[lang].title}</b><span>${l[lang].sub}</span></div>
     </button>`).join("");
   document.querySelectorAll(".lesson").forEach((b) => b.addEventListener("click", () => {
     openLesson = +b.dataset.i;
-    const l = LESSONS[openLesson];
-    $("sheetNum").textContent = `${openLesson + 1}-dars`;
-    $("sheetTitle").textContent = l.title;
-    $("sheetContent").innerHTML = l.body.map((p) => `<p>${p}</p>`).join("") + (l.img ? `<img src="${l.img}" alt="">` : "");
+    showLesson();
     $("lessonSheet").hidden = false;
   }));
+}
+function showLesson() {
+  const l = LESSONS[openLesson];
+  $("sheetNum").textContent = t("sheet.num", { n: openLesson + 1 });
+  $("sheetTitle").textContent = l[lang].title;
+  $("sheetContent").innerHTML = l[lang].body.map((p) => `<p>${p}</p>`).join("") + (l.fig ? figure(l.fig) : "");
 }
 $("sheetClose").addEventListener("click", () => ($("lessonSheet").hidden = true));
 $("sheetDone").addEventListener("click", () => {
@@ -338,8 +413,34 @@ $("sheetDone").addEventListener("click", () => {
   renderLessons();
 });
 
-renderMarket();
-renderRules();
-renderLessons();
-refreshPrices();
+/* ---------- Til almashtirgich ---------- */
+document.querySelectorAll(".top").forEach((h) => {
+  const box = document.createElement("div");
+  box.className = "lang";
+  box.innerHTML = ["ru", "uz", "en"].map((l) => `<button data-lang="${l}">${l.toUpperCase()}</button>`).join("");
+  h.insertBefore(box, h.children[1] || null);
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".lang button");
+  if (!b) return;
+  lang = b.dataset.lang;
+  store.set("lang", lang);
+  applyLang();
+});
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i]").forEach((e) => (e.innerHTML = t(e.dataset.i)));
+  document.querySelectorAll("[data-ph]").forEach((e) => (e.placeholder = t(e.dataset.ph)));
+  document.querySelectorAll("[data-aria]").forEach((e) => e.setAttribute("aria-label", t(e.dataset.aria)));
+  document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
+  renderMarket(); renderRules(); renderLessons(); refreshPrices();
+  if (openLesson !== null && !$("lessonSheet").hidden) showLesson();
+  if (series) clearDrawings();
+  if (canSpeak) speechSynthesis.cancel();
+  say(t("answer.idle"), false);
+}
+
+renderVoiceBtn();
+applyLang();
 setInterval(() => { if ($("view-market").classList.contains("active")) refreshPrices(); }, 10000);
