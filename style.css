@@ -43,7 +43,8 @@ h2 { font-size: 22px; margin: 4px 0 14px; }
 .market .name span { font-size: 13px; color: var(--muted); }
 .market .px { text-align: right; }
 .market .px b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
-.market.locked { opacity: .55; }
+.closed-note { margin: 0 16px 8px; padding: 8px 12px; border-radius: 10px; background: #1c2530; color: #e0b341; font-size: 12px; }
+.closed-tag { color: #e0b341; font-size: 11px; margin-left: 6px; }
 .up { color: var(--up); } .down { color: var(--down); }
 .badge { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: var(--card-2); color: var(--muted); white-space: nowrap; }
 .badge.ok { background: rgba(198,255,61,.14); color: var(--accent); }

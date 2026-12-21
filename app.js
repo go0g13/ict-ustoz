@@ -3,11 +3,14 @@ const WS = "wss://data-stream.binance.vision/ws/";
 const BOT_USERNAME = "traderictbot";
 
 const INSTRUMENTS = [
-  { id: "BTCUSD", sym: "BTCUSDT", logo: "₿", live: true },
-  { id: "EURUSD", logo: "€", live: false },
-  { id: "GBPUSD", logo: "£", live: false },
-  { id: "XAUUSD", logo: "Au", live: false },
+  { id: "BTCUSD", sym: "BTCUSDT", logo: "₿" },
+  { id: "EURUSD", logo: "€", file: true },
+  { id: "GBPUSD", logo: "£", file: true },
+  { id: "XAUUSD", logo: "Au", file: true },
 ];
+// MetaTrader shamlari: kompyuterdagi skaner `data` shoxiga yozadi (har 5 daqiqada).
+const DATA = location.hostname === "localhost" ? "data/" : "https://raw.githubusercontent.com/go0g13/ict-ustoz/data/";
+const TF_SEC = { "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400 };
 const RULES = ["sweep", "mss", "rr"];
 
 const tg = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData !== undefined ? window.Telegram.WebApp : null;
@@ -22,7 +25,8 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
 };
-const fmt = (n) => n == null ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const decimals = (n) => (Math.abs(n) < 10 ? 5 : 2);
+const fmt = (n) => n == null ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: decimals(n), maximumFractionDigits: decimals(n) });
 
 /* ---------- Til (asosiy: ru) ---------- */
 let lang = store.get("lang", "ru");
@@ -98,30 +102,37 @@ if (tg) tg.BackButton.onClick(() => show("market"));
 /* ---------- Bozor ---------- */
 function renderMarket() {
   $("marketList").innerHTML = INSTRUMENTS.map((i) => `
-    <button class="card market ${i.live ? "" : "locked"}" data-id="${i.id}" ${i.live ? "" : "disabled"}>
+    <button class="card market" data-id="${i.id}">
       <span class="logo">${i.logo}</span>
       <span class="name"><b>${i.id}</b><span>${t("inst." + i.id)}</span></span>
-      ${i.live
-        ? `<span class="px"><b id="px-${i.id}">—</b><span id="ch-${i.id}" class="muted">—</span></span>`
-        : `<span class="badge">${t("badge.mt5")}</span>`}
+      <span class="px"><b id="px-${i.id}">—</b><span id="ch-${i.id}" class="muted">—</span></span>
     </button>`).join("");
-  document.querySelectorAll(".market:not(.locked)").forEach((b) => b.addEventListener("click", () => openChart(b.dataset.id)));
+  document.querySelectorAll(".market").forEach((b) => b.addEventListener("click", () => openChart(b.dataset.id)));
 }
+const isClosed = (last, tfName) => Date.now() / 1000 - last.time > TF_SEC[tfName] + 3 * 3600;
 async function refreshPrices() {
-  for (const i of INSTRUMENTS.filter((x) => x.live)) {
+  for (const i of INSTRUMENTS) {
     try {
-      const d = await (await fetch(`${API}/ticker/24hr?symbol=${i.sym}`)).json();
-      const ch = Number(d.priceChangePercent);
-      $("px-" + i.id).textContent = fmt(d.lastPrice);
+      let price, ch, closed = false;
+      if (i.file) {
+        const d = await fileCandles(i.id, "1d");
+        const last = d[d.length - 1];
+        price = last.close; ch = (last.close / d[d.length - 2].close - 1) * 100; closed = isClosed(last, "1d");
+      } else {
+        const d = await (await fetch(`${API}/ticker/24hr?symbol=${i.sym}`)).json();
+        price = d.lastPrice; ch = Number(d.priceChangePercent);
+      }
+      $("px-" + i.id).textContent = fmt(price);
       const el = $("ch-" + i.id);
       el.textContent = (ch >= 0 ? "+" : "") + ch.toFixed(2) + "%";
       el.className = ch >= 0 ? "up" : "down";
+      if (closed) el.insertAdjacentHTML("beforeend", `<span class="closed-tag">${t("closed.short")}</span>`);
     } catch (e) { /* tarmoq xatosi: keyingi urinishda yangilanadi */ }
   }
 }
 
 /* ---------- Grafik ---------- */
-let chart, series, stream, current, tf = "1h";
+let chart, series, stream, poll, current, tf = "1h";
 let drawn = [];
 
 function ensureChart() {
@@ -141,7 +152,12 @@ function ensureChart() {
 }
 
 const toCandle = (k) => ({ time: k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4] });
+async function fileCandles(id, interval) {
+  const r = await fetch(`${DATA}${id}_${interval}.json?t=${Math.floor(Date.now() / 300000)}`);
+  return (await r.json()).map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
+}
 async function klines(interval, limit) {
+  if (current.file) return fileCandles(current.id, interval);
   const r = await fetch(`${API}/klines?symbol=${current.sym}&interval=${interval}&limit=${limit}`);
   return (await r.json()).map(toCandle);
 }
@@ -151,6 +167,8 @@ async function openChart(id) {
   $("chartSymbol").textContent = current.id;
   show("chart");
   ensureChart();
+  const p = decimals(current.id === "BTCUSD" || current.id === "XAUUSD" ? 100 : 1);
+  series.applyOptions({ priceFormat: { type: "price", precision: p, minMove: 1 / 10 ** p } });
   await loadTf(tf);
 }
 
@@ -162,14 +180,31 @@ async function loadTf(next) {
   series.setData(data);
   chart.timeScale().scrollToRealTime();
   setPrice(data[data.length - 1].close);
+  updateClosedNote(data[data.length - 1]);
   openStream();
 }
 document.querySelectorAll("#tfRow button").forEach((b) => b.addEventListener("click", () => loadTf(b.dataset.tf)));
 
 function setPrice(p) { $("chartPrice").textContent = fmt(p); }
 
+function updateClosedNote(last) {
+  const note = $("closedNote");
+  note.hidden = !(current.file && isClosed(last, tf));
+  if (!note.hidden) note.textContent = t("closed.note", { time: new Date(last.time * 1000).toLocaleString(lang === "ru" ? "ru-RU" : lang === "uz" ? "uz-UZ" : "en-GB", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) });
+}
+
 function openStream() {
   closeStream();
+  if (current.file) {                          // MetaTrader snapshot: 60 s da qayta o'qiymiz
+    $("liveDot").classList.add("off");
+    poll = setInterval(async () => {
+      const data = await klines(tf, 300);
+      const last = data[data.length - 1];
+      series.update(last); setPrice(last.close); updateClosedNote(last);
+      $("liveDot").classList.toggle("off", isClosed(last, tf));
+    }, 60000);
+    return;
+  }
   stream = new WebSocket(`${WS}${current.sym.toLowerCase()}@kline_${tf}`);
   stream.onopen = () => $("liveDot").classList.remove("off");
   stream.onclose = () => $("liveDot").classList.add("off");
@@ -179,7 +214,10 @@ function openStream() {
     setPrice(k.c);
   };
 }
-function closeStream() { if (stream) { stream.onclose = null; stream.close(); stream = null; } }
+function closeStream() {
+  clearInterval(poll);
+  if (stream) { stream.onclose = null; stream.close(); stream = null; }
+}
 
 /* ---------- Chizish ---------- */
 function line(price, title, color, style = 2) {
