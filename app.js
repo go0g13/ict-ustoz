@@ -36,18 +36,11 @@ const t = (k, p = {}) => (I18N[lang][k] ?? k).replace(/\{(\w+)\}/g, (_, n) => p[
 const SPEECH_LANG = { ru: "ru-RU", uz: "uz-UZ", en: "en-US" };
 // O'zbek ovozi telefonlarda deyarli yo'q: lotin imlosi yaqin turk ovoziga, keyin ruscha ovozga tushamiz.
 const VOICE_PREFS = { ru: ["ru"], en: ["en"], uz: ["uz", "tr", "ru"] };
-const RU_RESPELL = [[/sweep/gi, "свип"], [/MSS/g, "эм эс эс"], [/setup/gi, "сетап"], [/\bRR\b/g, "эр эр"], [/\bhigh\b/gi, "хай"], [/\blow\b/gi, "лоу"]];
 let voiceOn = store.get("voice", true);
 let lastSpeech = "";
 const canSpeak = "speechSynthesis" in window;
 
-function speechText(html) {
-  let s = html.replace(/<[^>]+>/g, "")
-    .replace(/(\d),(\d{3})/g, "$1$2").replace(/\.00\b/g, "")
-    .replace(/1:(\d+(?:\.\d+)?)/g, t("speech.rr"));
-  if (lang === "ru") RU_RESPELL.forEach(([re, to]) => (s = s.replace(re, to)));
-  return s;
-}
+const speechText = (html) => SPEECH.text(html, lang, t);
 function pickVoice() {
   const voices = speechSynthesis.getVoices();
   for (const p of VOICE_PREFS[lang]) {
@@ -56,7 +49,7 @@ function pickVoice() {
   }
   return null;
 }
-function speak(text) {
+function speakSynth(text) {
   if (!canSpeak || !text) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
@@ -64,14 +57,57 @@ function speak(text) {
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = SPEECH_LANG[lang];
   speechSynthesis.speak(u);
 }
-// iOS faqat bosish paytida ovozni ochadi: birinchi bosishda jim gap aytib "ochib" qo'yamiz.
+/* Neyron ovoz: oldindan yozilgan audio bo'laklar (audio/<til>/<id>.mp3) ketma-ket ijro etiladi.
+   Bo'lak topilmasa yoki ijro xato bersa, telefonning o'z ovozi ishlaydi. */
+let actx, playing = [], playToken = 0;
+const clipCache = new Map();
+const clipUrl = (name) => `audio/${lang}/${name}.mp3`;
+function clipBuffer(url) {
+  if (!clipCache.has(url)) {
+    clipCache.set(url, fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.arrayBuffer(); })
+      .then((b) => new Promise((ok, no) => actx.decodeAudioData(b, ok, no))));
+    clipCache.get(url).catch(() => clipCache.delete(url));
+  }
+  return clipCache.get(url);
+}
+function stopSpeech() {
+  playToken++;
+  playing.forEach((s) => { try { s.stop(); } catch (e) {} });
+  playing = [];
+  if (canSpeak) speechSynthesis.cancel();
+}
+async function speakClips(text) {
+  const names = SPEECH.chunks(text).flatMap((c) => c.s ? [SPEECH.id(lang, c.s)] : [...c.n].map((d) => d === "." ? "dot" : "d" + d));
+  const token = ++playToken;
+  const bufs = await Promise.all(names.map((n) => clipBuffer(clipUrl(n))));
+  if (token !== playToken) return;
+  await actx.resume();
+  let at = actx.currentTime + 0.05;
+  bufs.forEach((b, i) => {
+    const src = actx.createBufferSource();
+    src.buffer = b; src.connect(actx.destination); src.start(at);
+    playing.push(src);
+    at += b.duration + (names[i].length < 4 ? 0.02 : 0.06);   // raqam bo'laklari orasida qisqa tanaffus
+  });
+}
+function speak(text) {
+  if (!text) return;
+  stopSpeech();
+  if (!actx) return speakSynth(text);
+  speakClips(text).catch(() => speakSynth(text));
+}
+// iOS faqat bosish paytida ovozni ochadi: birinchi bosishda audio kontekstni va jim gapni "ochib" qo'yamiz.
 let unlocked = false;
 function unlockSpeech() {
-  if (!canSpeak || unlocked) return;
-  const u = new SpeechSynthesisUtterance(" ");
-  u.volume = 0;
-  speechSynthesis.speak(u);
+  if (unlocked) return;
   unlocked = true;
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    actx.resume();
+    const silent = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=");
+    silent.play().catch(() => {});                 // iOS "mute" tugmasida ham Web Audio eshitilishi uchun
+  } catch (e) { actx = null; }
+  if (canSpeak) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); }
 }
 function say(html, spoken = true) {
   $("answerText").innerHTML = html;
@@ -84,7 +120,7 @@ $("voiceBtn").addEventListener("click", () => {
   voiceOn = !voiceOn;
   store.set("voice", voiceOn);
   renderVoiceBtn();
-  if (voiceOn) speak(lastSpeech); else if (canSpeak) speechSynthesis.cancel();
+  if (voiceOn) speak(lastSpeech); else stopSpeech();
 });
 
 /* ---------- Bo'limlar ---------- */
@@ -93,7 +129,7 @@ function show(view) {
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   document.querySelector(".tabbar").style.display = view === "chart" ? "none" : "";
   if (tg) view === "chart" ? tg.BackButton.show() : tg.BackButton.hide();
-  if (view !== "chart") { closeStream(); if (canSpeak) speechSynthesis.cancel(); }
+  if (view !== "chart") { closeStream(); stopSpeech(); }
 }
 document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 $("backBtn").addEventListener("click", () => show("market"));
@@ -475,7 +511,7 @@ function applyLang() {
   renderMarket(); renderRules(); renderLessons(); refreshPrices();
   if (openLesson !== null && !$("lessonSheet").hidden) showLesson();
   if (series) clearDrawings();
-  if (canSpeak) speechSynthesis.cancel();
+  stopSpeech();
   say(t("answer.idle"), false);
 }
 
